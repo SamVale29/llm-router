@@ -15,6 +15,8 @@ pnpm test
 pnpm build
 ```
 
+For a new integration, follow [Adding a provider](docs/adding-a-provider.md) and run the offline adapter contract tests.
+
 Provider tests must use simulated servers or injected fetch implementations. Do not add a paid API requirement to CI. New catalog prices and capabilities require a source URL, checked date and a changelog entry.
 
 ## Pull requests

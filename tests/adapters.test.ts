@@ -52,3 +52,82 @@ describe("adapter contract", () => {
     expect(JSON.stringify(response)).not.toContain("secret-value");
   });
 });
+
+describe("OpenAI-compatible transport contract", () => {
+  function fixture(respond: () => Response) {
+    const signal = new AbortController().signal;
+    const context = { signal, requestId: request.id, attempt: 1, timeoutMs: 1000 };
+    const adapter = createOpenAICompatibleAdapter({
+      endpoint: "https://example.test/v1/",
+      allowHosts: ["example.test"],
+      fetchImpl: async (url, init) => {
+        expect(String(url)).toBe("https://example.test/v1/chat/completions");
+        expect(init?.method).toBe("POST");
+        expect(init?.signal).toBe(signal);
+        expect(JSON.parse(String(init?.body))).toMatchObject({
+          model: model.apiModelId,
+          messages: request.messages,
+          stream: true,
+        });
+        return respond();
+      },
+    });
+    return { adapter, context };
+  }
+
+  it("keeps a split UTF-8 delta and reads usage from a separate final frame", async () => {
+    const bytes = new TextEncoder().encode(
+      'data: {"choices":[{"delta":{"content":"🌍"}}]}\n\n' +
+        'data: {"choices":[],"usage":{"prompt_tokens":7,"completion_tokens":2}}\n\n' +
+        "data: [DONE]\n\n",
+    );
+    const split = bytes.indexOf(0xf0) + 1;
+    const { adapter, context } = fixture(
+      () =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(bytes.slice(0, split));
+              controller.enqueue(bytes.slice(split));
+              controller.close();
+            },
+          }),
+        ),
+    );
+    if (!adapter.stream) throw new Error("Missing stream support");
+    const events = [];
+    for await (const event of adapter.stream(request, model, context)) events.push(event);
+    expect(events).toEqual([
+      { type: "text-delta", text: "🌍" },
+      { type: "usage", usage: { inputTokens: 7, outputTokens: 2 } },
+    ]);
+  });
+
+  it.each([
+    [401, "authentication", false],
+    [408, "timeout", true],
+    [429, "rate-limit", true],
+    [503, "unavailable", true],
+  ] as const)("normalizes HTTP %i before any stream output", async (status, code, retryable) => {
+    const { adapter, context } = fixture(() =>
+      Response.json(
+        { error: { message: "Request declined" } },
+        {
+          status,
+          headers: status === 429 ? { "retry-after": "3" } : {},
+        },
+      ),
+    );
+    if (!adapter.stream) throw new Error("Missing stream support");
+    const first = adapter.stream(request, model, context)[Symbol.asyncIterator]().next();
+    await expect(
+      first.catch((error: unknown) => adapter.normalizeError(error)),
+    ).resolves.toMatchObject({
+      statusCode: status,
+      code,
+      retryable,
+      fallbackEligible: retryable,
+      ...(status === 429 ? { retryAfterMs: 3000 } : {}),
+    });
+  });
+});
