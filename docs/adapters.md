@@ -7,3 +7,5 @@ Credentials and endpoints are passed to constructors. The core never reads envir
 Provider-specific options stay under providerOptions.openai, providerOptions.anthropic, providerOptions.google, providerOptions.openrouter or providerOptions.compatible. An adapter may expose features that are not in the common denominator, but must preserve limitations in its documentation.
 
 New adapters should copy the contract test and add simulated success, usage, rate-limit, timeout, cancellation and redaction cases.
+
+See [Adding a provider](adding-a-provider.md) for the adapter lifecycle, HTTP error mapping and offline contract fixture.
